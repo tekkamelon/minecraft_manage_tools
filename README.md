@@ -60,6 +60,13 @@
         - 指定値はそのまま`mc_status.sh`の引数として渡す
 - 実行ログをコンソールへ出力(実行日時,実行ユーザー,標準出力)
 
+### `mc_lazymc_wrapper.sh`
+
+- `lazymc`の`server.command`に指定するラッパー
+- `${HOME}/.env`から`DISCORD_WEBHOOK_URL`,`MINECRAFT_MIN_RAM`,`MINECRAFT_MAX_RAM`を読み込み
+- 起動開始時とJava終了時にDiscord Webhookへ通知
+- Javaの終了を`wait`で待ち合わせ,lazymcからの`SIGTERM`をJavaへ中継
+
 ### `mc_start.sh`
 
 - `tmux`セッション`minecraft`内でマインクラフトサーバーを起動
