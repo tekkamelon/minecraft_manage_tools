@@ -35,7 +35,7 @@ max_ram="${MINECRAFT_MAX_RAM:?MINECRAFT_MAX_RAM is required}"
 
 # ====== サーバーの起動 ======
 # 起動開始を通知
-send_discord "Minecraftサーバーの起動を開始しました (min: ${min_ram}, max: ${max_ram})"
+send_discord "Minecraftサーバーの起動しました! (min: ${min_ram}, max: ${max_ram})"
 
 # Java サーバーを子プロセスとして起動
 java -Xms"${min_ram}" -Xmx"${max_ram}" -jar server.jar --nogui &
@@ -55,10 +55,10 @@ set -e
 # 停止状態に応じて通知
 if [ "${status}" -eq 0 ] || [ "${status}" -eq 130 ] || [ "${status}" -eq 143 ]; then
 
-	send_discord "Minecraftサーバーを停止しました"
+	send_discord "Minecraftサーバーを停止しました!"
 
 else
 
-	send_discord "Minecraftサーバーが異常終了しました"
+	send_discord "Minecraftサーバーが異常終了しました! (終了コード: ${status})"
 
 fi
