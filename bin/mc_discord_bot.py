@@ -3,14 +3,20 @@
 # requires-python = ">=3.10"
 # dependencies = [
 #     "discord.py>=2.0",
+#     "python-dotenv>=1.0",
 # ]
 # ///
 
 from discord.ext import commands
+from dotenv import load_dotenv
 import discord
 import subprocess
 import os
 from typing import Optional
+
+
+# ~/.envから環境変数を読み込む(既存の環境変数は上書きしない)
+load_dotenv(os.path.expanduser("~/.env"))
 
 
 # ロール"crafter"を環境変数化

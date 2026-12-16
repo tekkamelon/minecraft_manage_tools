@@ -41,6 +41,7 @@
 
 - Discord Bot本体(`discord.py`,スラッシュコマンド方式)
 - `uv run --script`で実行され,`discord.py`を含む依存関係はスクリプト内のPEP 723メタデータから自動解決
+- `${HOME}/.env`から環境変数を読み込み(既存の環境変数は上書きしない)
     - `uv`がない場合は以下でインストール
         - `curl -LsSf https://astral.sh/uv/install.sh | sh`
 - 必要な環境変数
