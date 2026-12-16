@@ -22,6 +22,8 @@ export HOME=/home/tekkamelon
 
 # マインクラフトサーバーのセッションでの作業ディレクトリを設定
 tmux send-keys -t minecraft "cd /home/tekkamelon/Minecraft" C-m
+# lazymcを起動
+tmux send-keys -t minecraft "lazymc start" C-m
 # discord botを起動
 tmux send-keys -t bot "mc_discord_bot.py" C-m
 

@@ -45,10 +45,6 @@
     - `MINECRAFT_ROLE`: 実行を許可するロール名(既定値`crafter`)
     - `DEV_GUILD_ID`: 設定時は開発用ギルドへ即時同期,未設定時はグローバル同期
 - コマンドはいずれも`crafter`ロール(または`MINECRAFT_ROLE`指定ロール)必須
-    - `/start`
-        - `mc_start.sh`を呼び出してサーバーを起動
-    - `/stop`
-        - `mc_stop.sh`を呼び出してサーバーを停止
     - `/status`
         - `mc_status.sh`を呼び出して結果をそのままDiscordへ返信
         - 任意引数`item`で表示項目を指定可能(未指定は全項目)
@@ -113,7 +109,7 @@
 - マシンの起動時に`systemd`から実行する事を想定
 - 以下の`tmux`セッションを起動
     - minecraft
-        - マインクラフトサーバーを起動するためのセッション,作業ディレクトリを`/home/tekkamelon/Minecraft`に移動
+        - `lazymc`を起動するためのセッション,作業ディレクトリを`/home/tekkamelon/Minecraft`に移動
     - bot
         - `mc_discord_bot.py`を実行するためのセッション
     - edit
