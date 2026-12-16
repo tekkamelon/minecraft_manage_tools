@@ -113,7 +113,7 @@
 - マシンの起動時に`systemd`から実行する事を想定
 - 以下の`tmux`セッションを起動
     - minecraft
-        - `lazymc`を起動するためのセッション,作業ディレクトリを`/home/tekkamelon/Minecraft`に移動
+        - `lazymc`を起動するためのセッション,作業ディレクトリを`/home/YOUR_USER_NAME/Minecraft`に移動
     - bot
         - `mc_discord_bot.py`を実行するためのセッション
     - edit
@@ -126,13 +126,7 @@
 
 `systemd`のユーザーサービスと`linger`を使用し,ログインしていなくても起動時にユーザー権限で実行する。
 
-1. スクリプトに実行権限を付与する
-
-```sh
-chmod +x /home/tekkamelon/Documents/github/minecraft_manage_tools/bin/start-tmux.sh
-```
-
-2. ユーザーサービスのユニットファイルを作成する
+1. ユーザーサービスのユニットファイルを作成する
 
 `~/.config/systemd/user/start-tmux.service`:
 
@@ -144,30 +138,30 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/home/tekkamelon/Documents/github/minecraft_manage_tools/bin/start-tmux.sh
+ExecStart=/bin/sh /home/YOUR_USER_NAME/Documents/github/minecraft_manage_tools/bin/start-tmux.sh
 RemainAfterExit=yes
 
 [Install]
 WantedBy=default.target
 ```
 
-3. ユーザーサービスを登録して起動する
+2. ユーザーサービスを登録して起動する
 
 ```sh
 systemctl --user daemon-reload
 systemctl --user enable --now start-tmux.service
 ```
 
-4. ログアウト状態でも起動時に実行されるよう`linger`を有効化する
+3. ログアウト状態でも起動時に実行されるよう`linger`を有効化する
 
 ```sh
-sudo loginctl enable-linger tekkamelon
-loginctl show-user tekkamelon -p Linger
+sudo loginctl enable-linger YOUR_USER_NAME
+loginctl show-user YOUR_USER_NAME -p Linger
 ```
 
 `Linger=yes`と表示されれば有効である。
 
-5. 動作確認
+4. 動作確認
 
 ```sh
 systemctl --user status start-tmux.service
@@ -176,6 +170,8 @@ journalctl --user -u start-tmux.service
 
 補足:
 
+- `Unit start-tmux.service has a bad unit file setting.`と表示される場合は,`ExecStart`のパスが存在するか確認する
+- `ExecStart`は`/bin/sh`経由で実行するため,スクリプト本体に実行権限がなくても起動できる
 - `linger`が無効な場合,ユーザーサービスはログイン後にのみ起動する
 - セッション確認は同じユーザーで`tmux list-sessions`を実行する
 - ユニットファイルのパスは実際に配置した`start-tmux.sh`の絶対パスに合わせる
