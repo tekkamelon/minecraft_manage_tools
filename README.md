@@ -41,6 +41,8 @@
 
 - Discord Bot本体(`discord.py`,スラッシュコマンド方式)
 - `uv run --script`で実行され,`discord.py`を含む依存関係はスクリプト内のPEP 723メタデータから自動解決
+    - `uv`がない場合は以下でインストール
+        - `curl -LsSf https://astral.sh/uv/install.sh | sh`
 - 必要な環境変数
     - `DISCORD_BOT_TOKEN`: Botのトークン(未設定時はエラー終了)
     - `MINECRAFT_ROLE`: 実行を許可するロール名(既定値`crafter`)
