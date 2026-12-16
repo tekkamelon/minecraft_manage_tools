@@ -121,3 +121,61 @@
 - 補足
     - `PATH`,`TERM`,`HOME`を明示的に設定
     - `tmux start-server`後に3セッションを作成,失敗時の標準エラー出力は`/tmp/tmux-mysession-error.log`へ追記
+
+#### Debian起動時の自動実行(ユーザー権限)
+
+`systemd`のユーザーサービスと`linger`を使用し,ログインしていなくても起動時にユーザー権限で実行する。
+
+1. スクリプトに実行権限を付与する
+
+```sh
+chmod +x /home/tekkamelon/Documents/github/minecraft_manage_tools/bin/start-tmux.sh
+```
+
+2. ユーザーサービスのユニットファイルを作成する
+
+`~/.config/systemd/user/start-tmux.service`:
+
+```ini
+[Unit]
+Description=Start tmux sessions for Minecraft management
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/home/tekkamelon/Documents/github/minecraft_manage_tools/bin/start-tmux.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=default.target
+```
+
+3. ユーザーサービスを登録して起動する
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now start-tmux.service
+```
+
+4. ログアウト状態でも起動時に実行されるよう`linger`を有効化する
+
+```sh
+sudo loginctl enable-linger tekkamelon
+loginctl show-user tekkamelon -p Linger
+```
+
+`Linger=yes`と表示されれば有効である。
+
+5. 動作確認
+
+```sh
+systemctl --user status start-tmux.service
+journalctl --user -u start-tmux.service
+```
+
+補足:
+
+- `linger`が無効な場合,ユーザーサービスはログイン後にのみ起動する
+- セッション確認は同じユーザーで`tmux list-sessions`を実行する
+- ユニットファイルのパスは実際に配置した`start-tmux.sh`の絶対パスに合わせる
