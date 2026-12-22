@@ -64,7 +64,8 @@
 
 - `lazymc`の`server.command`に指定するラッパー
 - `${HOME}/.env`から`DISCORD_WEBHOOK_URL`,`MINECRAFT_MIN_RAM`,`MINECRAFT_MAX_RAM`を読み込み
-- 起動開始時とJava終了時にDiscord Webhookへ通知
+- `logs/latest.log`の`Done (`行で起動完了を確認した後と,Java終了時にDiscord Webhookへ通知
+- 起動完了の待機は最大120秒(1秒間隔),確認できない場合は通知せず標準エラー出力へ警告
 - Javaの終了を`wait`で待ち合わせ,lazymcからの`SIGTERM`をJavaへ中継
 
 ### `mc_start.sh`
