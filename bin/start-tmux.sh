@@ -53,8 +53,8 @@ require_command "scaler.py"
 require_command "start_mc_router.sh"
 require_command "mc_discord_bot.py"
 
-# minecraft: Javaの作業用シェル(lazymcは廃止,25565はmc-routerが担当)
-ensure_session minecraft "cd ${HOME}/Minecraft"
+# minecraft: ログ監視用セッション
+ensure_session minecraft "tail -F Minecraft/logs/latest.log"
 # mc_scaler: Javaの起動/停止(webhook scaler,Discord通知とRCON stop)
 ensure_session mc_scaler "scaler.py"
 # mc_router: 25565のプロキシ(起動待ちhold)
