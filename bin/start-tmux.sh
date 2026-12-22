@@ -34,12 +34,31 @@ ensure_session() {
 
 }
 
+# コマンドがPATH上に存在するか確認
+require_command() {
+
+	cmd="$1"
+
+	if ! command -v "${cmd}" >/dev/null 2>&1; then
+
+		printf 'ERROR: コマンドが見つかりません: %s (PATH=%s)\n' "${cmd}" "${PATH}" >&2
+		exit 1
+
+	fi
+
+}
+
+# 起動コマンドの存在確認
+require_command "scaler.py"
+require_command "start_mc_router.sh"
+require_command "mc_discord_bot.py"
+
 # minecraft: Javaの作業用シェル(lazymcは廃止,25565はmc-routerが担当)
 ensure_session minecraft "cd ${HOME}/Minecraft"
 # mc_scaler: Javaの起動/停止(webhook scaler,Discord通知とRCON stop)
-ensure_session mc_scaler "cd ${HOME}/mc-router" "./scaler.py"
+ensure_session mc_scaler "scaler.py"
 # mc_router: 25565のプロキシ(起動待ちhold)
-ensure_session mc_router "cd ${HOME}/mc-router" "./start_mc_router.sh"
+ensure_session mc_router "start_mc_router.sh"
 # bot: Discord管理bot
 ensure_session bot "mc_discord_bot.py"
 # edit: 作業用
