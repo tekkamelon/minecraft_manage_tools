@@ -27,8 +27,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 LISTEN_ADDR = ("127.0.0.1", 8080)
 MC_DIR = os.path.expanduser("~/Minecraft")
 ENV_FILE = os.path.expanduser("~/.env")
-LOG_PATH = os.path.expanduser("~/mc-router/java-server.log")
-PID_FILE = os.path.expanduser("~/mc-router/java.pid")
+LOG_PATH = os.path.join(MC_DIR, "java-server.log")
+PID_FILE = os.path.join(MC_DIR, "java.pid")
 STOP_WAIT = 120
 READY_TIMEOUT = 120
 PID_LOCK = threading.Lock()
@@ -56,7 +56,8 @@ ENV_CONF = load_env()
 MIN_RAM = ENV_CONF.get("MINECRAFT_MIN_RAM", "1G")
 MAX_RAM = ENV_CONF.get("MINECRAFT_MAX_RAM", "3G")
 WEBHOOK_URL = ENV_CONF.get("DISCORD_WEBHOOK_URL", "")
-JAVA_CMD = ["java", "-Xms%s" % MIN_RAM, "-Xmx%s" % MAX_RAM, "-jar", "server.jar", "--nogui"]
+JAVA_CMD = ["java", "-Xms%s" % MIN_RAM, "-Xmx%s" %
+            MAX_RAM, "-jar", "server.jar", "--nogui"]
 
 
 def send_discord(message):
@@ -190,7 +191,8 @@ def notify_started():
             return  # java died before becoming ready: no notification
         ready = last_done_line(log_file)
         if ready and ready != ready_before:
-            send_discord("Minecraftサーバーの起動しました! (min: %s, max: %s)" % (MIN_RAM, MAX_RAM))
+            send_discord("Minecraftサーバーの起動しました! (min: %s, max: %s)" %
+                         (MIN_RAM, MAX_RAM))
             return
         time.sleep(1)
 
@@ -206,7 +208,8 @@ def start_java():
                 if not process_exited(pid):
                     print("java already running, pid=%d" % pid, flush=True)
                     return True
-                print("stale pid file (pid=%d), restarting java" % pid, flush=True)
+                print("stale pid file (pid=%d), restarting java" %
+                      pid, flush=True)
                 try:
                     os.remove(PID_FILE)
                 except FileNotFoundError:
@@ -228,7 +231,8 @@ def start_java():
         with open(PID_FILE, "w") as f:
             f.write(str(proc.pid))
         current_pid = proc.pid
-        print("java started, pid=%d (min: %s, max: %s)" % (proc.pid, MIN_RAM, MAX_RAM), flush=True)
+        print("java started, pid=%d (min: %s, max: %s)" %
+              (proc.pid, MIN_RAM, MAX_RAM), flush=True)
     threading.Thread(target=notify_started, daemon=True).start()
     return True
 
@@ -248,7 +252,8 @@ def stop_java():
     if password:
         try:
             rcon_ok = rcon_stop(port, password)
-            print("rcon stop sent (port=%d): %s" % (port, "ok" if rcon_ok else "failed"), flush=True)
+            print("rcon stop sent (port=%d): %s" %
+                  (port, "ok" if rcon_ok else "failed"), flush=True)
         except (ConnectionRefusedError, OSError) as e:
             print("rcon unavailable (%s), will use SIGTERM" % e, flush=True)
 
@@ -261,7 +266,8 @@ def stop_java():
         time.sleep(1)
 
     if code is None:  # timed out: force kill
-        print("java still running after %ds, sending SIGTERM then SIGKILL" % STOP_WAIT, flush=True)
+        print("java still running after %ds, sending SIGTERM then SIGKILL" %
+              STOP_WAIT, flush=True)
         try:
             os.kill(pid, signal.SIGTERM)
             time.sleep(5)

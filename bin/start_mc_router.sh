@@ -2,8 +2,7 @@
 # mc-router launcher for mutsumi (replaces lazymc on 25565).
 # Java backend: 127.0.0.1:25566 (unchanged), scaler: 127.0.0.1:8080.
 set -eu
-cd "$HOME/mc-router"
-exec ./mc-router \
+exec mc-router \
   -port 25565 \
   -default 127.0.0.1:25566 \
   -auto-scale-webhook-url http://127.0.0.1:8080/scale \
