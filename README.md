@@ -62,7 +62,8 @@
 
 ### `mc_lazymc_wrapper.sh`
 
-- `lazymc`の`server.command`に指定するラッパー
+- `mc-router`構成への移行に伴い,現在は未使用
+- 旧`lazymc`の`server.command`に指定していたラッパー
 - `${HOME}/.env`から`DISCORD_WEBHOOK_URL`,`MINECRAFT_MIN_RAM`,`MINECRAFT_MAX_RAM`を読み込み
 - `logs/latest.log`の`Done (`行で起動完了を確認した後と,Java終了時にDiscord Webhookへ通知
 - 起動完了の待機は最大120秒(1秒間隔),確認できない場合は通知せず標準エラー出力へ警告
@@ -109,19 +110,47 @@
     - `rcon-cli "list"`でログイン中プレイヤーを確認,1人でもいれば一覧を表示して停止を拒否
     - プレイヤー不在時のみ`rcon-cli "stop"`を送信して停止
 
+### `scaler.py`
+
+- `mc-router`用のWebhook scaler(`127.0.0.1:8080`で待ち受け)
+- `POST /scale`で受け取った`action`に応じてMinecraftサーバー(Java)を起動・停止
+    - `up`: Javaサーバーを起動し,起動完了(`Done (`行)と終了をDiscord Webhookへ通知
+    - `down`: RCONで`stop`を送信し,タイムアウト時は`SIGTERM`/`SIGKILL`で停止,終了コードに応じてDiscord Webhookへ通知
+- `down`はバックグラウンドで処理し,`mc-router`のWebhookがタイムアウトしないよう即時応答
+- `${HOME}/.env`から`MINECRAFT_MIN_RAM`,`MINECRAFT_MAX_RAM`,`DISCORD_WEBHOOK_URL`を読み込み
+- `${HOME}/Minecraft/server.properties`からRCONのポートとパスワードを取得
+- ログとPIDファイルは`${HOME}/Minecraft/java-server.log`,`${HOME}/Minecraft/java.pid`を使用
+- ゾンビプロセスを生存扱いしないよう`waitpid`と`/proc/<pid>/stat`で終了判定
+- 実行には`PATH`上への配置と`scaler.py`コマンドとしての呼び出しを想定
+
 ### `start-tmux.sh`
 
 - マシンの起動時に`systemd`から実行する事を想定
 - 以下の`tmux`セッションを起動
     - minecraft
-        - `lazymc`を起動するためのセッション,作業ディレクトリを`/home/YOUR_USER_NAME/Minecraft`に移動
+        - `${HOME}/Minecraft/logs/latest.log`を`tail -F`で監視するセッション
+    - mc_scaler
+        - `scaler.py`を実行するためのセッション
+    - mc_router
+        - `start_mc_router.sh`を実行するためのセッション(25565のプロキシ)
     - bot
         - `mc_discord_bot.py`を実行するためのセッション
     - edit
         - 作業用
 - 補足
     - `PATH`,`TERM`,`HOME`を明示的に設定
-    - `tmux start-server`後に3セッションを作成,失敗時の標準エラー出力は`/tmp/tmux-mysession-error.log`へ追記
+    - `ensure_session`関数でセッションが無い場合のみ作成し,既存セッションには触れないため繰り返し実行しても安全
+    - `scaler.py`,`start_mc_router.sh`,`mc_discord_bot.py`が`PATH`上に無い場合はエラーメッセージを表示して終了
+    - `tmux start-server`後に各セッションを作成,失敗時の標準エラー出力は`/tmp/tmux-mysession-error.log`へ追記
+
+### `start_mc_router.sh`
+
+- `mc-router`を起動するランチャー(`lazymc`から移行)
+- `mc-router`は`PATH`上のコマンドとして実行
+- 待ち受けポート`25565`,Javaバックエンド`127.0.0.1:25566`
+- `auto-scale-webhook-url`で`http://127.0.0.1:8080/scale`の`scaler.py`と連携
+    - wake-timeout `180s`,webhook-timeout `90s`,down-after `2m`,wake-hold `120s`
+- スリープ時・起動中のMOTDと,起動待ちのキックメッセージを設定
 
 #### Debian起動時の自動実行(ユーザー権限)
 
