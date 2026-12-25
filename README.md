@@ -116,6 +116,10 @@
 - `POST /scale`で受け取った`action`に応じてMinecraftサーバー(Java)を起動・停止
     - `up`: Javaサーバーを起動し,起動完了(`Done (`行)と終了をDiscord Webhookへ通知
     - `down`: RCONで`stop`を送信し,タイムアウト時は`SIGTERM`/`SIGKILL`で停止,終了コードに応じてDiscord Webhookへ通知
+- プレイヤーの入退室をDiscord Webhookへ通知
+    - `${HOME}/Minecraft/logs/latest.log`を1秒間隔でtailし,`logged in with entity id`行で`<プレイヤー名> がログインしました`,`lost connection`行で`<プレイヤー名> が退出しました`を送信
+    - 起動直後の既存内容は通知しない
+    - サーバー起動ごとのログローテーション(inode変化)とファイル縮小時は先頭から読む
 - `down`はバックグラウンドで処理し,`mc-router`のWebhookがタイムアウトしないよう即時応答
 - `${HOME}/.env`から`MINECRAFT_MIN_RAM`,`MINECRAFT_MAX_RAM`,`DISCORD_WEBHOOK_URL`を読み込み
 - `${HOME}/Minecraft/server.properties`からRCONのポートとパスワードを取得

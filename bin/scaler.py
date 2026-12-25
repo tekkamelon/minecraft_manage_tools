@@ -7,6 +7,9 @@ mc_lazymc_wrapper.sh:
     appears in the server log (up to 120 s, silent on failure)
   - "Minecraftサーバーを停止しました!" / "...異常終了しました!" after the
     Java process exits, judged by exit code (0/130/143 = normal)
+v5 adds player join/leave notifications by tailing logs/latest.log:
+  - "<name> がログインしました" on "logged in with entity id"
+  - "<name> が退出しました" on "lost connection"
 Notifications go to DISCORD_WEBHOOK_URL from ~/.env, username
 "minecraft_manager"; send failures are ignored (curl || true parity).
 
@@ -15,6 +18,7 @@ Process detection is zombie-safe (waitpid + /proc state).
 """
 import json
 import os
+import re
 import signal
 import socket
 import struct
@@ -28,10 +32,15 @@ LISTEN_ADDR = ("127.0.0.1", 8080)
 MC_DIR = os.path.expanduser("~/Minecraft")
 ENV_FILE = os.path.expanduser("~/.env")
 LOG_PATH = os.path.join(MC_DIR, "java-server.log")
+LATEST_LOG = os.path.join(MC_DIR, "logs", "latest.log")
 PID_FILE = os.path.join(MC_DIR, "java.pid")
 STOP_WAIT = 120
 READY_TIMEOUT = 120
+EVENT_POLL_INTERVAL = 1
 PID_LOCK = threading.Lock()
+JOIN_PATTERN = re.compile(
+    r"\]: ([A-Za-z0-9_]{3,16})\[/[^\]]*\] logged in with entity id ")
+LEAVE_PATTERN = re.compile(r"\]: ([A-Za-z0-9_]{3,16}) lost connection: ")
 
 
 def load_env():
@@ -320,9 +329,65 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+def notify_player_events(line):
+    """Send a join/leave notice for a server log line, if it is one."""
+    match = JOIN_PATTERN.search(line)
+    if match:
+        send_discord("%s がログインしました" % match.group(1))
+        return
+    match = LEAVE_PATTERN.search(line)
+    if match:
+        send_discord("%s が退出しました" % match.group(1))
+
+
+def watch_player_events():
+    """Tail latest.log and notify Discord when a player joins or leaves.
+
+    The first attach skips existing content so a restart does not replay
+    the current session. A new inode (log rotation on server start) or a
+    shrunken file is read from the beginning.
+    """
+    file_id = None
+    offset = 0
+    first_attach = True
+    while True:
+        try:
+            st = os.stat(LATEST_LOG)
+        except FileNotFoundError:
+            file_id = None
+            offset = 0
+            first_attach = False
+            time.sleep(EVENT_POLL_INTERVAL)
+            continue
+        current_id = (st.st_dev, st.st_ino)
+        if current_id != file_id:
+            offset = st.st_size if first_attach else 0
+            first_attach = False
+            file_id = current_id
+        if st.st_size < offset:
+            offset = 0
+        if st.st_size > offset:
+            try:
+                with open(LATEST_LOG, "rb") as f:
+                    f.seek(offset)
+                    chunk = f.read()
+            except OSError as e:
+                print("player watch read failed: %s" % e, flush=True)
+                time.sleep(EVENT_POLL_INTERVAL)
+                continue
+            end = chunk.rfind(b"\n")
+            if end >= 0:
+                text = chunk[:end + 1].decode("utf-8", errors="replace")
+                offset += end + 1
+                for line in text.splitlines():
+                    notify_player_events(line)
+        time.sleep(EVENT_POLL_INTERVAL)
+
+
 def main():
+    threading.Thread(target=watch_player_events, daemon=True).start()
     server = HTTPServer(LISTEN_ADDR, Handler)
-    print("scaler listening on %s:%d (v4, ram: %s/%s, discord: %s)"
+    print("scaler listening on %s:%d (v5, ram: %s/%s, discord: %s)"
           % (LISTEN_ADDR[0], LISTEN_ADDR[1], MIN_RAM, MAX_RAM, "yes" if WEBHOOK_URL else "no"),
           flush=True)
     try:
