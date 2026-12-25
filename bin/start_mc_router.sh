@@ -5,7 +5,7 @@ set -eu
 exec mc-router \
   -port 25565 \
   -default 127.0.0.1:25566 \
-  -auto-scale-allow-deny /home/tekkamelon/.config/minecraft_manage_tools/allow-deny.json \
+  -auto-scale-allow-deny "$HOME/.config/minecraft_manage_tools/allow-deny.json" \
   -auto-scale-webhook-url http://127.0.0.1:8080/scale \
   -auto-scale-webhook-wake-timeout 180s \
   -auto-scale-webhook-timeout 90s \
