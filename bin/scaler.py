@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""Webhook scaler for mc-router: starts/stops the local vanilla Java server (v4).
+"""mc-router 用 Webhook スケーラー: ローカルのバニラ Java サーバーを起動/停止する (v5)。
 
-v4 adds Discord notifications with the same behaviour as mutsumi's
-mc_lazymc_wrapper.sh:
-  - "Minecraftサーバーの起動しました!" after the first new "Done (" line
-    appears in the server log (up to 120 s, silent on failure)
-  - "Minecraftサーバーを停止しました!" / "...異常終了しました!" after the
-    Java process exits, judged by exit code (0/130/143 = normal)
-v5 adds player join/leave notifications by tailing logs/latest.log:
-  - "<name> がログインしました" on "logged in with entity id"
-  - "<name> が退出しました" on "lost connection"
-Notifications go to DISCORD_WEBHOOK_URL from ~/.env, username
-"minecraft_manager"; send failures are ignored (curl || true parity).
+v4 で mutsumi の mc_lazymc_wrapper.sh と同じ Discord 通知を追加した:
+  - サーバーログに新しい "Done (" 行が現れたら "Minecraftサーバーの起動しました!" を通知
+    (最大 120 秒待機し、失敗時は無通知)
+  - Java プロセス終了後、終了コードで判定して
+    "Minecraftサーバーを停止しました!" / "...異常終了しました!" を通知
+    (0/130/143 は正常)
+v5 で logs/latest.log を監視し、プレイヤーの参加/退出を通知する:
+  - "logged in with entity id" で "<name> がログインしました"
+  - "lost connection" で "<name> が退出しました"
+通知先は ~/.env の DISCORD_WEBHOOK_URL、ユーザー名は "minecraft_manager"。
+通知の送信失敗は無視する (curl || true と同等)。
 
-down is handled asynchronously so mc-router's webhook never times out.
-Process detection is zombie-safe (waitpid + /proc state).
+down は非同期処理にして、mc-router の Webhook がタイムアウトしないようにする。
+プロセス生存確認はゾンビに対応する (waitpid と /proc の状態を使用)。
 """
 import json
 import os
@@ -28,30 +28,37 @@ import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+# Webhook を受け付ける待ち受けアドレス
 LISTEN_ADDR = ("127.0.0.1", 8080)
+# Minecraft サーバーの配置場所と各種ファイルのパス
 MC_DIR = os.path.expanduser("~/Minecraft")
 ENV_FILE = os.path.expanduser("~/.env")
 LOG_PATH = os.path.join(MC_DIR, "java-server.log")
 LATEST_LOG = os.path.join(MC_DIR, "logs", "latest.log")
 PID_FILE = os.path.join(MC_DIR, "java.pid")
+# 停止/起動完了を待つ最大秒数と、プレイヤーログの監視間隔
 STOP_WAIT = 120
 READY_TIMEOUT = 120
 EVENT_POLL_INTERVAL = 1
+# current_pid を複数スレッドから保護するためのロック
 PID_LOCK = threading.Lock()
+# プレイヤーの参加/退出を検出する正規表現 (ログ行のプレイヤー名を取得)
 JOIN_PATTERN = re.compile(
     r"\]: ([A-Za-z0-9_]{3,16})\[/[^\]]*\] logged in with entity id ")
 LEAVE_PATTERN = re.compile(r"\]: ([A-Za-z0-9_]{3,16}) lost connection: ")
 
 
 def load_env():
-    """Parse KEY=VALUE lines (with optional 'export ') from ~/.env."""
+    """~/.env から KEY=VALUE 形式の行を読み込む ("export " は任意)。"""
     conf = {}
     try:
         with open(ENV_FILE) as f:
             for line in f:
                 line = line.strip()
+                # "export KEY=VALUE" 形式にも対応する
                 if line.startswith("export "):
                     line = line[len("export "):]
+                # 空行、コメント行、= のない行は読み飛ばす
                 if not line or line.startswith("#") or "=" not in line:
                     continue
                 k, _, v = line.partition("=")
@@ -61,6 +68,7 @@ def load_env():
     return conf
 
 
+# ~/.env の設定値を読み込み、Java 起動コマンドを組み立てる
 ENV_CONF = load_env()
 MIN_RAM = ENV_CONF.get("MINECRAFT_MIN_RAM", "1G")
 MAX_RAM = ENV_CONF.get("MINECRAFT_MAX_RAM", "3G")
@@ -70,10 +78,10 @@ JAVA_CMD = ["java", "-Xms%s" % MIN_RAM, "-Xmx%s" %
 
 
 def send_discord(message):
-    """POST a notification to the Discord webhook; failures are ignored.
+    """Discord の Webhook に通知を POST する。失敗しても無視する。
 
-    Uses curl (not urllib): Discord blocks the Python-urllib User-Agent
-    with 403, and this matches mc_lazymc_wrapper.sh exactly.
+    urllib ではなく curl を使う: Discord は Python の urllib の
+    User-Agent を 403 で拒否するため。mc_lazymc_wrapper.sh の挙動と合わせる。
     """
     if not WEBHOOK_URL:
         print("discord: no webhook url, skip (%s)" % message, flush=True)
@@ -93,12 +101,12 @@ def send_discord(message):
             check=False,
         )
         print("discord notified: %s" % message, flush=True)
-    except Exception as e:  # noqa: BLE001 - never break on notify failure
+    except Exception as e:  # noqa: BLE001 - 通知失敗で本体を止めない
         print("discord notify failed (%s): %s" % (message, e), flush=True)
 
 
 def load_rcon_config():
-    """Read rcon.port and rcon.password from server.properties."""
+    """server.properties から rcon.port と rcon.password を読み込む。"""
     conf = {"rcon.port": "25575", "rcon.password": ""}
     props = os.path.join(MC_DIR, "server.properties")
     try:
@@ -114,14 +122,16 @@ def load_rcon_config():
 
 
 def rcon_stop(port, password):
-    """Send RCON 'stop'. The server saves the world and exits (reply may never come)."""
+    """RCON で 'stop' を送信する。サーバーはワールドを保存して終了する (応答は返らない場合がある)。"""
     sock = socket.create_connection(("127.0.0.1", port), timeout=10)
 
     def send(rid, rtype, payload=b""):
+        # RCON パケット: 長さ + ID + タイプ + ペイロード + 終端 2 バイト
         body = struct.pack("<ii", rid, rtype) + payload + b"\x00\x00"
         sock.sendall(struct.pack("<i", len(body)) + body)
 
     def recv_packet():
+        # 先頭 4 バイトの長さを読み、その長さ分の本体を読み切る
         length = struct.unpack("<i", sock.recv(4))[0]
         data = b""
         while len(data) < length:
@@ -131,6 +141,7 @@ def rcon_stop(port, password):
             data += chunk
         return data
 
+    # ID 1 で認証し、応答がなければ失敗として切断する
     send(1, 3, password.encode())
     if not recv_packet():
         sock.close()
@@ -139,20 +150,22 @@ def rcon_stop(port, password):
     try:
         recv_packet()
     except (ConnectionResetError, socket.timeout, struct.error):
-        pass  # server exits without replying to stop
+        pass  # サーバーは stop に応答せず終了する
     sock.close()
     return True
 
 
 def process_exited(pid):
-    """True once the process has fully exited (reaps zombies if we are its parent)."""
+    """プロセスが完全に終了していれば True (自身の子プロセスならゾンビを回収する)。"""
     try:
+        # 自身の子プロセスの場合、waitpid でゾンビを回収する
         wpid, _ = os.waitpid(pid, os.WNOHANG)
         if wpid == pid:
             return True
     except (ChildProcessError, OSError):
-        pass  # not our child or already reaped
+        pass  # 自身の子プロセスでない、または回収済み
     try:
+        # 他プロセスの子の場合は /proc の状態が Z (ゾンビ) か確認する
         with open("/proc/%d/stat" % pid) as f:
             state = f.read().split()[2]
         return state == "Z"
@@ -161,13 +174,13 @@ def process_exited(pid):
 
 
 def reap_status(pid):
-    """waitpid the child; return its exit code, 'unknown' if already reaped, None if alive."""
+    """子プロセスを waitpid し、終了コードを返す。回収済みなら 'unknown'、生存中なら None。"""
     try:
         wpid, wstatus = os.waitpid(pid, os.WNOHANG)
     except ChildProcessError:
-        return "unknown"  # not our child / already reaped
+        return "unknown"  # 自身の子プロセスでない、または回収済み
     if wpid != pid:
-        return None  # still running
+        return None  # まだ実行中
     if os.WIFEXITED(wstatus):
         return os.WEXITSTATUS(wstatus)
     if os.WIFSIGNALED(wstatus):
@@ -176,7 +189,7 @@ def reap_status(pid):
 
 
 def last_done_line(path):
-    """Return the last line containing 'Done (' from the server log, or ''."""
+    """サーバーログから 'Done (' を含む最後の行を返す。なければ ''。"""
     try:
         found = ""
         with open(path, errors="replace") as f:
@@ -189,15 +202,16 @@ def last_done_line(path):
 
 
 def notify_started():
-    """Watch the log for a new 'Done (' line, then notify (wrapper parity)."""
+    """ログに新しい 'Done (' 行が現れるまで監視し、現れたら通知する (wrapper と同じ挙動)。"""
     log_file = os.path.join(MC_DIR, "logs", "latest.log")
+    # 起動前の最新 'Done (' 行を覚えておき、新しい行だけを起動完了とみなす
     ready_before = last_done_line(log_file)
     deadline = time.time() + READY_TIMEOUT
     while time.time() < deadline:
         with PID_LOCK:
             pid = current_pid
         if pid is not None and process_exited(pid):
-            return  # java died before becoming ready: no notification
+            return  # 起動完了前に java が終了したため通知しない
         ready = last_done_line(log_file)
         if ready and ready != ready_before:
             send_discord("Minecraftサーバーの起動しました! (min: %s, max: %s)" %
@@ -207,9 +221,10 @@ def notify_started():
 
 
 def start_java():
-    """Start the Java server if not already running. Returns True on success."""
+    """Java サーバーが停止していれば起動する。成功時は True。"""
     global current_pid
     with PID_LOCK:
+        # PID ファイルがあれば既存プロセスの生存を確認する
         if os.path.exists(PID_FILE):
             try:
                 with open(PID_FILE) as f:
@@ -217,6 +232,7 @@ def start_java():
                 if not process_exited(pid):
                     print("java already running, pid=%d" % pid, flush=True)
                     return True
+                # 古い PID ファイルが残っていた場合は削除して起動し直す
                 print("stale pid file (pid=%d), restarting java" %
                       pid, flush=True)
                 try:
@@ -228,6 +244,7 @@ def start_java():
                     os.remove(PID_FILE)
                 except FileNotFoundError:
                     pass
+        # ログを追記モードで開き、別セッションで Java を起動する
         logf = open(LOG_PATH, "ab")
         proc = subprocess.Popen(
             JAVA_CMD,
@@ -242,12 +259,13 @@ def start_java():
         current_pid = proc.pid
         print("java started, pid=%d (min: %s, max: %s)" %
               (proc.pid, MIN_RAM, MAX_RAM), flush=True)
+    # 起動完了通知はバックグラウンドで監視する
     threading.Thread(target=notify_started, daemon=True).start()
     return True
 
 
 def stop_java():
-    """Stop Java in background: RCON 'stop', wait, notify by exit code."""
+    """Java をバックグラウンドで停止する: RCON 'stop'、待機、終了コードに応じた通知。"""
     with PID_LOCK:
         try:
             with open(PID_FILE) as f:
@@ -257,6 +275,7 @@ def stop_java():
             return
         current_pid = None
 
+    # RCON が使えれば穏当に停止を試みる
     port, password = load_rcon_config()
     if password:
         try:
@@ -266,6 +285,7 @@ def stop_java():
         except (ConnectionRefusedError, OSError) as e:
             print("rcon unavailable (%s), will use SIGTERM" % e, flush=True)
 
+    # プロセスの終了を最大 STOP_WAIT 秒待つ
     deadline = time.time() + STOP_WAIT
     code = None
     while time.time() < deadline:
@@ -274,7 +294,7 @@ def stop_java():
             break
         time.sleep(1)
 
-    if code is None:  # timed out: force kill
+    if code is None:  # タイムアウト時は強制終了する
         print("java still running after %ds, sending SIGTERM then SIGKILL" %
               STOP_WAIT, flush=True)
         try:
@@ -293,17 +313,22 @@ def stop_java():
     except FileNotFoundError:
         pass
 
+    # 終了コード 0/130/143 は正常終了として扱う
     if code in (0, 130, 143, "unknown"):
         send_discord("Minecraftサーバーを停止しました!")
     else:
         send_discord("Minecraftサーバーが異常終了しました! (終了コード: %s)" % code)
 
 
+# 現在起動中の Java プロセスの PID (未起動時は None)
 current_pid = None
 
 
 class Handler(BaseHTTPRequestHandler):
+    """mc-router からの Webhook (action=up/down) を受け付ける HTTP ハンドラー。"""
+
     def do_POST(self):
+        # リクエスト本文を JSON として解析する
         length = int(self.headers.get("Content-Length", 0))
         try:
             payload = json.loads(self.rfile.read(length) or b"{}")
@@ -313,9 +338,10 @@ class Handler(BaseHTTPRequestHandler):
         action = payload.get("action")
         print("webhook: action=%s" % action, flush=True)
         if action == "up":
+            # 起動に成功すれば 200、失敗すれば 500 を返す
             self.respond(200 if start_java() else 500)
         elif action == "down":
-            # asynchronous: respond now, stop Java in background
+            # 停止は非同期に行い、すぐに応答を返す
             threading.Thread(target=stop_java, daemon=True).start()
             self.respond(200)
         else:
@@ -326,11 +352,12 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def log_message(self, *args):
+        # アクセスログは出力しない
         pass
 
 
 def notify_player_events(line):
-    """Send a join/leave notice for a server log line, if it is one."""
+    """ログ 1 行がプレイヤーの参加/退出なら Discord に通知する。"""
     match = JOIN_PATTERN.search(line)
     if match:
         send_discord("%s がログインしました" % match.group(1))
@@ -341,11 +368,11 @@ def notify_player_events(line):
 
 
 def watch_player_events():
-    """Tail latest.log and notify Discord when a player joins or leaves.
+    """latest.log を追跡し、プレイヤーの参加/退出を Discord に通知する。
 
-    The first attach skips existing content so a restart does not replay
-    the current session. A new inode (log rotation on server start) or a
-    shrunken file is read from the beginning.
+    初回接続時は既存の内容を読み飛ばし、再起動で現在のセッションを
+    再生しないようにする。新しい inode (サーバー起動時のログローテーション)
+    やファイルが縮小した場合は先頭から読み直す。
     """
     file_id = None
     offset = 0
@@ -354,12 +381,14 @@ def watch_player_events():
         try:
             st = os.stat(LATEST_LOG)
         except FileNotFoundError:
+            # ログファイルがまだない場合は状態をリセットして待つ
             file_id = None
             offset = 0
             first_attach = False
             time.sleep(EVENT_POLL_INTERVAL)
             continue
         current_id = (st.st_dev, st.st_ino)
+        # ファイルが入れ替わった、または初回監視の場合は読み取り位置を決める
         if current_id != file_id:
             offset = st.st_size if first_attach else 0
             first_attach = False
@@ -375,6 +404,7 @@ def watch_player_events():
                 print("player watch read failed: %s" % e, flush=True)
                 time.sleep(EVENT_POLL_INTERVAL)
                 continue
+            # 改行までを完全な行として処理し、次回は続きから読む
             end = chunk.rfind(b"\n")
             if end >= 0:
                 text = chunk[:end + 1].decode("utf-8", errors="replace")
@@ -385,6 +415,7 @@ def watch_player_events():
 
 
 def main():
+    # プレイヤーイベントの監視スレッドを開始し、Webhook サーバーを起動する
     threading.Thread(target=watch_player_events, daemon=True).start()
     server = HTTPServer(LISTEN_ADDR, Handler)
     print("scaler listening on %s:%d (v5, ram: %s/%s, discord: %s)"
