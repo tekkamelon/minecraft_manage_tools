@@ -25,7 +25,6 @@ import struct
 import subprocess
 import threading
 import time
-import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 # Webhook を受け付ける待ち受けアドレス
@@ -336,6 +335,7 @@ def start_java():
 
 def stop_java():
     """Java をバックグラウンドで停止する: RCON 'stop'、待機、終了コードに応じた通知。"""
+    global current_pid
     with PID_LOCK:
         try:
             with open(PID_FILE) as f:
@@ -489,7 +489,8 @@ def main():
     threading.Thread(target=watch_player_events, daemon=True).start()
     server = HTTPServer(LISTEN_ADDR, Handler)
     print("scaler listening on %s:%d (v5, ram: %s/%s, discord: %s)"
-          % (LISTEN_ADDR[0], LISTEN_ADDR[1], MIN_RAM, MAX_RAM, "yes" if WEBHOOK_URL else "no"),
+          % (LISTEN_ADDR[0], LISTEN_ADDR[1], MIN_RAM, MAX_RAM,
+             "yes" if WEBHOOK_URL else "no"),
           flush=True)
     try:
         server.serve_forever()
