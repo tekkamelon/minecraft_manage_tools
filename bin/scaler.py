@@ -133,13 +133,15 @@ def rcon_stop(port, password):
     def recv_packet():
         # 先頭 4 バイトの長さを読み、その長さ分の本体を読み切る
         length = struct.unpack("<i", sock.recv(4))[0]
-        data = b""
-        while len(data) < length:
-            chunk = sock.recv(length - len(data))
+        chunks = []
+        remaining = length
+        while remaining > 0:
+            chunk = sock.recv(remaining)
             if not chunk:
                 break
-            data += chunk
-        return data
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        return b"".join(chunks)
 
     # ID 1 で認証し、応答がなければ失敗として切断する
     send(1, 3, password.encode())
@@ -162,6 +164,9 @@ def process_exited(pid):
         wpid, _ = os.waitpid(pid, os.WNOHANG)
         if wpid == pid:
             return True
+        # 自身の子プロセスが生存中なら /proc を読む必要はない
+        if pid > 0:
+            return False
     except (ChildProcessError, OSError):
         pass  # 自身の子プロセスでない、または回収済み
     try:
@@ -201,18 +206,83 @@ def last_done_line(path):
         return ""
 
 
+def done_line_from_text(text):
+    """テキストから 'Done (' を含む最後の行を返す。なければ ''。"""
+    found = ""
+    # テキストモードのユニバーサル改行と同様に改行コードを揃える
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    for line in normalized.split("\n"):
+        if "Done (" in line:
+            found = line
+    return found
+
+
+def load_done_baseline(path):
+    """既存ログの最後の 'Done (' 行と、追記監視用の状態を返す。"""
+    try:
+        with open(path, "rb") as f:
+            st = os.fstat(f.fileno())
+            data = f.read()
+    except FileNotFoundError:
+        return "", None, 0, b""
+    ready = done_line_from_text(data.decode("utf-8", errors="replace"))
+    # 末尾の改行より後ろは次の追記とつなげて判定するため保留する
+    last_nl = max(data.rfind(b"\n"), data.rfind(b"\r"))
+    pending = data[last_nl + 1:] if last_nl >= 0 else data
+    return ready, (st.st_dev, st.st_ino), len(data), pending
+
+
 def notify_started():
     """ログに新しい 'Done (' 行が現れるまで監視し、現れたら通知する (wrapper と同じ挙動)。"""
     log_file = os.path.join(MC_DIR, "logs", "latest.log")
     # 起動前の最新 'Done (' 行を覚えておき、新しい行だけを起動完了とみなす
-    ready_before = last_done_line(log_file)
+    ready_before, file_id, offset, pending = load_done_baseline(log_file)
     deadline = time.time() + READY_TIMEOUT
     while time.time() < deadline:
         with PID_LOCK:
             pid = current_pid
         if pid is not None and process_exited(pid):
             return  # 起動完了前に java が終了したため通知しない
-        ready = last_done_line(log_file)
+        # 前回から追記された部分だけを読み、新しい 'Done (' 行を探す
+        ready = ""
+        try:
+            st = os.stat(log_file)
+        except FileNotFoundError:
+            file_id = None
+            offset = 0
+            pending = b""
+        else:
+            current_id = (st.st_dev, st.st_ino)
+            if current_id != file_id or st.st_size < offset:
+                # ファイルが入れ替わった、または切り詰められた場合は先頭から
+                file_id = current_id
+                offset = 0
+                pending = b""
+            if st.st_size > offset:
+                try:
+                    with open(log_file, "rb") as f:
+                        f.seek(offset)
+                        chunk = f.read()
+                except FileNotFoundError:
+                    file_id = None
+                    offset = 0
+                    pending = b""
+                else:
+                    offset += len(chunk)
+                    data = pending + chunk
+                    last_nl = max(
+                        data.rfind(b"\n"), data.rfind(b"\r"))
+                    if last_nl >= 0:
+                        complete = data[:last_nl + 1]
+                        pending = data[last_nl + 1:]
+                    else:
+                        complete = b""
+                        pending = data
+                    # 改行前の途中行も旧実装と同様に判定対象にする
+                    text = (
+                        complete.decode("utf-8", errors="replace")
+                        + pending.decode("utf-8", errors="replace"))
+                    ready = done_line_from_text(text)
         if ready and ready != ready_before:
             send_discord("Minecraftサーバーの起動しました! (min: %s, max: %s)" %
                          (MIN_RAM, MAX_RAM))
@@ -245,15 +315,15 @@ def start_java():
                 except FileNotFoundError:
                     pass
         # ログを追記モードで開き、別セッションで Java を起動する
-        logf = open(LOG_PATH, "ab")
-        proc = subprocess.Popen(
-            JAVA_CMD,
-            cwd=MC_DIR,
-            stdout=logf,
-            stderr=logf,
-            stdin=subprocess.DEVNULL,
-            start_new_session=True,
-        )
+        with open(LOG_PATH, "ab") as logf:
+            proc = subprocess.Popen(
+                JAVA_CMD,
+                cwd=MC_DIR,
+                stdout=logf,
+                stderr=logf,
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
+            )
         with open(PID_FILE, "w") as f:
             f.write(str(proc.pid))
         current_pid = proc.pid
